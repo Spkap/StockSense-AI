@@ -224,6 +224,7 @@ Investment theses are first-class citizens, not just analysis outputs:
 - Node.js 20+ and [pnpm](https://pnpm.io/) (recommended) or npm
 - [Google Gemini API Key](https://aistudio.google.com/app/apikey)
 - [NewsAPI Key](https://newsapi.org/register)
+- Optional: [AssetFeed API Key](https://assetfeed.com/market-data/api?utm_source=github&utm_medium=pr&utm_campaign=integrations&utm_content=StockSense-AI) as `ASSETFEED_API_KEY`, to add daily post mentions and a sentiment index to each analysis (7 days by default, `ASSETFEED_DAYS` changes it)
 - [Supabase Project](https://supabase.com/) (required for all features)
 
 ### Installation
