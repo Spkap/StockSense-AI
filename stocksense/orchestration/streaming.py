@@ -16,6 +16,8 @@ from datetime import datetime
 from dataclasses import dataclass, asdict
 from enum import Enum
 
+from stocksense.core.assetfeed import format_post_mentions, get_assetfeed_api_key, get_post_mentions
+
 logger = logging.getLogger("stocksense.streaming")
 
 
@@ -300,6 +302,14 @@ Key Findings:
 Analysis completed using streaming mode.
         """.strip()
         
+        if get_assetfeed_api_key():
+            posts = await asyncio.to_thread(get_post_mentions, ticker)
+            if posts.get("success"):
+                tools_used.append("fetch_post_mentions")
+            posts_block = format_post_mentions(posts)
+            if posts_block:
+                summary = f"{summary}\n\n{posts_block}"
+
         state["summary"] = summary
         state["tools_used"] = tools_used
         state["iterations"] = 1

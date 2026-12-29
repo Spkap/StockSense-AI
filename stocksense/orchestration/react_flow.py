@@ -8,6 +8,7 @@ from langchain_core.tools import tool
 from stocksense.core.config import get_chat_llm
 from stocksense.core.data_collectors import get_news, get_price_history, get_fundamental_data
 from stocksense.core.analyzer import analyze_sentiment_of_headlines
+from stocksense.core.assetfeed import format_post_mentions, get_assetfeed_api_key, get_post_mentions
 from stocksense.db.database import save_analysis
 
 
@@ -47,6 +48,8 @@ class AgentState(TypedDict):
     bear_cases: List[Dict[str, Any]]  # Bear case scenarios
     hidden_risks: List[str]  # Risks not surfaced in primary
     would_change_mind: List[str]  # What would make skeptic bullish
+    # Optional: daily post mentions (only with ASSETFEED_API_KEY)
+    post_mentions: Dict[str, Any]
 
 
 @tool
@@ -274,6 +277,21 @@ def analyze_sentiment(headlines: List[str]) -> Dict:
 
 
 @tool
+def fetch_post_mentions(ticker: str) -> Dict:
+    """
+    Fetch daily mentions and a sentiment index from public posts for a ticker.
+    Use it as a second sentiment input next to the news headlines.
+
+    Args:
+        ticker: Stock or ETF ticker symbol
+
+    Returns:
+        Dictionary with one entry per day for about the last week
+    """
+    return get_post_mentions(ticker)
+
+
+@tool
 def save_analysis_results(ticker: str, summary: str, sentiment_report: str) -> Dict:
     """
     Save analysis results to database.
@@ -383,6 +401,10 @@ tools = [
     save_analysis_results
 ]
 
+# Offered to the agent only when the user has configured their own key.
+if get_assetfeed_api_key():
+    tools.append(fetch_post_mentions)
+
 
 def create_react_agent() -> StateGraph:
 
@@ -409,6 +431,14 @@ def create_react_agent() -> StateGraph:
                 "final_decision": "MAX_ITERATIONS_REACHED",
                 "error": f"Reached maximum iterations ({max_iterations})"
             }
+
+        posts_instruction = ""
+        if get_assetfeed_api_key():
+            posts_instruction = f"""
+ALSO REQUIRED: call fetch_post_mentions once (done: {bool(state.get('post_mentions'))}). In the final summary,
+compare the post sentiment index with the headline sentiment and say so if they point in different directions.
+If it failed or has no reading, say nothing about post sentiment.
+"""
 
         reasoning_prompt = f"""
 You are a ReAct (Reasoning + Action) agent for stock analysis. You must analyze {ticker} by reasoning about what to do next and then taking action.
@@ -462,7 +492,7 @@ IMPORTANT: Once you have ALL required data including the skeptic critique, provi
 - Key insights from the news analysis
 - Skeptic's perspective on the analysis
 - Market implications and investment considerations.
-"""
+{posts_instruction}"""
 
         messages.append(HumanMessage(content=reasoning_prompt))
 
@@ -509,6 +539,10 @@ The ReAct agent completed analysis using {len(set(state.get('tools_used', [])))}
             else:
                 new_state["summary"] = agent_response or f"Analysis completed for {ticker} but insufficient data collected"
 
+            posts_block = format_post_mentions(state.get("post_mentions") or {})
+            if posts_block:
+                new_state["summary"] = f"{new_state['summary']}\n\n{posts_block}"
+
         return new_state
 
     def custom_tool_node(state: AgentState) -> AgentState:
@@ -551,6 +585,8 @@ The ReAct agent completed analysis using {len(set(state.get('tools_used', [])))}
                     "data": state.get("fundamental_data"),
                     "message": "Fundamental data already fetched"
                 }
+            elif tool_name == "fetch_post_mentions" and state.get("post_mentions"):
+                result = state["post_mentions"]
             else:
                 tool_function = None
                 for tool_item in tools:
@@ -608,6 +644,12 @@ The ReAct agent completed analysis using {len(set(state.get('tools_used', [])))}
                 state["hidden_risks"] = result.get("hidden_risks", [])
                 state["would_change_mind"] = result.get("would_change_mind", [])
                 reasoning_steps.append(f"Generated skeptic critique (verdict: {state['skeptic_sentiment']})")
+
+            elif tool_name == "fetch_post_mentions":
+                # Kept on failure too, so that the agent does not retry in a loop.
+                state["post_mentions"] = result
+                if result.get("success"):
+                    reasoning_steps.append(f"Fetched post mentions for {len(result['days'])} days")
 
             elif tool_name == "save_analysis_results" and result.get("success"):
                 reasoning_steps.append("Saved analysis to database")
@@ -701,7 +743,8 @@ def run_react_analysis(ticker: str) -> Dict:
         "critiques": [],
         "bear_cases": [],
         "hidden_risks": [],
-        "would_change_mind": []
+        "would_change_mind": [],
+        "post_mentions": {}
     }
 
     try:
